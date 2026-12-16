@@ -4,14 +4,14 @@ An MCP server that provides access to Facebook Marketplace via direct GraphQL AP
 
 ## How It Works
 
-Facebook's web client makes all Marketplace requests as `POST /api/graphql/` with a `doc_id` (query hash) and `variables`. This server replays those requests using your existing Facebook session cookies from Chrome.
+Facebook's web client makes all Marketplace requests as `POST /api/graphql/` with a `doc_id` (query hash) and `variables`. This server replays those requests using your existing Facebook session cookies from Chrome or Firefox.
 
 **Think of it like [pypush](https://github.com/JJTech0130/pypush) for iMessage — direct protocol, no browser.**
 
 ## Prerequisites
 
-- **macOS** (cookie extraction uses Keychain)
-- **Google Chrome** with an active Facebook login
+- **macOS** (cookie extraction reads browser data from `~/Library/Application Support`)
+- **Google Chrome** or **Firefox** with an active Facebook login
 - **Node.js** 20+
 
 ## Installation
@@ -38,7 +38,8 @@ Or add to your Claude Code config manually:
       "command": "node",
       "args": ["/path/to/facebook-marketplace-mcp/dist/index.js"],
       "env": {
-        "CHROME_PROFILE": "Default"
+        "BROWSER": "firefox",
+        "FIREFOX_PROFILE": "default-release"
       }
     }
   }
@@ -98,11 +99,19 @@ Delete a saved monitor.
 
 | Env Variable | Default | Description |
 |-------------|---------|-------------|
+| `BROWSER` | `auto` | `chrome`, `firefox`, or `auto` (tries Chrome, then Firefox, and uses the first one logged into Facebook) |
 | `CHROME_PROFILE` | `Default` | Chrome profile directory name |
+| `FIREFOX_PROFILE` | Firefox's default profile | Profile name from `profiles.ini` (e.g. `default-release`), profile directory name, or absolute path |
+
+### Browser notes
+
+- **Chrome** cookies are encrypted; the first run triggers a macOS Keychain prompt for "Chrome Safe Storage".
+- **Firefox** cookies are stored unencrypted, so no prompt is needed. Session-only cookies are read from Firefox's session store as well. Profile names are listed in `about:profiles`.
+- Requests send a User-Agent matching the browser the cookies came from.
 
 ## Updating GraphQL Queries
 
-Facebook rotates their `doc_id` values on deploys. If searches stop working:
+Facebook rotates their `doc_id` values on deploys. The main search query's `doc_id` is read from the Marketplace search page each time a session starts, so it stays current on its own. The pagination and location query IDs are hardcoded in `src/facebook/queries.ts`. If those stop working:
 
 ```bash
 npm install -D playwright
@@ -119,7 +128,7 @@ The server self-rate-limits to 3 requests/minute with random jitter to avoid det
 ## Limitations
 
 - **macOS only** for automatic cookie extraction
-- **Requires Chrome** with active Facebook session
+- **Requires Chrome or Firefox** with active Facebook session
 - **Facebook ToS** — automating Facebook violates their Terms of Service
 - **Fragile** — `doc_id` values change on Facebook deploys
 - **Rate limited** — aggressive use may trigger CAPTCHAs or account flags

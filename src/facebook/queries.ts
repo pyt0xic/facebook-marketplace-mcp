@@ -2,7 +2,15 @@
 // These are hashed operation identifiers that Facebook rotates on deploys.
 // Run `npm run capture-queries` to discover current values if these break.
 
-export const MARKETPLACE_SEARCH_DOC_ID = "7111939778879383";
+// CometMarketplaceSearchContentContainerQuery. The client also reads the live
+// value from the search page at session start; this is the fallback.
+export const MARKETPLACE_SEARCH_QUERY_NAME =
+  "CometMarketplaceSearchContentContainerQuery";
+export const MARKETPLACE_SEARCH_DOC_ID = "29067770479589887";
+// CometMarketplaceSearchContentPaginationQuery: loads pages after the first.
+// Only referenced from Facebook's JS bundles, so it is not read live.
+export const MARKETPLACE_SEARCH_PAGINATION_DOC_ID = "41753320430933483";
+
 export const LOCATION_SEARCH_DOC_ID = "5585904654783609";
 
 // Listing detail uses a different approach — we extract the doc_id dynamically
@@ -24,8 +32,12 @@ export function buildSearchVariables(params: {
   limit: number;
   cursor?: string;
 }) {
-  const variables: Record<string, unknown> = {
+  // Mirrors the variables Facebook's web client sends for this query.
+  return {
+    buyLocation: { latitude: params.latitude, longitude: params.longitude },
+    contextual_data: null,
     count: params.limit,
+    cursor: params.cursor ?? null,
     params: {
       bqf: {
         callsite: "COMMERCE_MKTPLACE_WWW",
@@ -35,6 +47,9 @@ export function buildSearchVariables(params: {
         commerce_enable_local_pickup: true,
         commerce_enable_shipping: true,
         commerce_search_and_rp_available: true,
+        commerce_search_and_rp_category_id: params.category
+          ? [params.category]
+          : [],
         commerce_search_and_rp_condition: null,
         commerce_search_and_rp_ctime_days: null,
         filter_location_latitude: params.latitude,
@@ -48,28 +63,40 @@ export function buildSearchVariables(params: {
         filter_radius_km: params.radiusKm,
       },
       custom_request_params: {
+        browse_context: null,
+        contextual_filters: [],
+        job_filters: null,
+        referral_code: null,
+        referral_ui_component: null,
+        saved_search_strid: null,
+        search_vertical: "C2C",
+        seo_url: null,
+        serp_landing_settings: { virtual_category_id: "" },
         surface: "SEARCH",
+        virtual_contextual_filters: [],
       },
     },
+    savedSearchID: null,
+    savedSearchQuery: params.query,
+    scale: 2,
+    shouldDeferNonCritical: false,
+    shouldIncludePopularSearches: false,
+    topicPageParams: { location_id: "category", url: null },
+    __relay_internal__pv__GHLShouldChangeMarketplaceSponsoredDataFieldNamerelayprovider: true,
   };
+}
 
-  if (params.cursor) {
-    variables.cursor = params.cursor;
-  }
-
-  if (params.category) {
-    (
-      variables.params as Record<string, unknown>
-    ).browse_request_params = {
-      ...(
-        (variables.params as Record<string, unknown>)
-          .browse_request_params as Record<string, unknown>
-      ),
-      commerce_search_and_rp_category_id: params.category,
-    };
-  }
-
-  return variables;
+export function buildSearchPaginationVariables(
+  params: Parameters<typeof buildSearchVariables>[0] & { cursor: string }
+) {
+  const full = buildSearchVariables(params);
+  return {
+    count: full.count,
+    cursor: params.cursor,
+    params: full.params,
+    scale: full.scale,
+    __relay_internal__pv__GHLShouldChangeMarketplaceSponsoredDataFieldNamerelayprovider: true,
+  };
 }
 
 export function buildLocationSearchVariables(query: string) {

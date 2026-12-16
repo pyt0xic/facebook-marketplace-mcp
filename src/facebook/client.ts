@@ -5,32 +5,32 @@ import type {
   MarketplaceListingDetail,
 } from "./types.js";
 import {
-  extractChromeCookies,
+  extractBrowserCookies,
   cookiesToHeader,
   getCookieValue,
+  type Browser,
+  type BrowserSetting,
 } from "./auth.js";
 import {
   MARKETPLACE_SEARCH_DOC_ID,
+  MARKETPLACE_SEARCH_QUERY_NAME,
+  MARKETPLACE_SEARCH_PAGINATION_DOC_ID,
   LOCATION_SEARCH_DOC_ID,
   LISTING_DETAIL_DOC_ID,
   buildSearchVariables,
+  buildSearchPaginationVariables,
   buildLocationSearchVariables,
 } from "./queries.js";
 import { parseSearchResponse, parseListingDetailFromPage } from "./parser.js";
 import { RateLimiter } from "../utils/rate-limit.js";
 
+const MAX_SEARCH_REQUESTS = 4;
 const GRAPHQL_URL = "https://www.facebook.com/api/graphql/";
-const MARKETPLACE_URL = "https://www.facebook.com/marketplace/";
+// The search page serves the session tokens and preloads the current search
+// query, so its doc_id can be read from the HTML.
+const MARKETPLACE_URL = "https://www.facebook.com/marketplace/search/?query=bike";
 
-const USER_AGENT =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
-
-const BROWSER_HEADERS: Record<string, string> = {
-  "User-Agent": USER_AGENT,
-  "Accept-Language": "en-US,en;q=0.9",
-  "sec-ch-ua": '"Chromium";v="146", "Google Chrome";v="146", "Not?A_Brand";v="99"',
-  "sec-ch-ua-mobile": "?0",
-  "sec-ch-ua-platform": '"macOS"',
+const NAVIGATION_HEADERS: Record<string, string> = {
   "sec-fetch-dest": "document",
   "sec-fetch-mode": "navigate",
   "sec-fetch-site": "none",
@@ -38,20 +38,55 @@ const BROWSER_HEADERS: Record<string, string> = {
   "Upgrade-Insecure-Requests": "1",
 };
 
+// Send headers that match the browser the cookies came from, so the session
+// looks consistent to Facebook.
+const BROWSER_HEADERS: Record<Browser, Record<string, string>> = {
+  chrome: {
+    "User-Agent":
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.9",
+    "sec-ch-ua": '"Chromium";v="146", "Google Chrome";v="146", "Not?A_Brand";v="99"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"macOS"',
+    ...NAVIGATION_HEADERS,
+  },
+  firefox: {
+    "User-Agent":
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept-Language": "en-US,en;q=0.5",
+    ...NAVIGATION_HEADERS,
+  },
+};
+
 export class FacebookClient {
   private session: FacebookSession | null = null;
   private rateLimiter: RateLimiter;
   private reqCounter = 0;
+  private browser: BrowserSetting;
   private chromeProfile: string;
+  private firefoxProfile: string | undefined;
+  private activeBrowser: Browser = "chrome";
 
   constructor(
     options: {
       maxRequestsPerMinute?: number;
+      browser?: BrowserSetting;
       chromeProfile?: string;
+      firefoxProfile?: string;
     } = {}
   ) {
     this.rateLimiter = new RateLimiter(options.maxRequestsPerMinute ?? 3);
+    this.browser = options.browser ?? "auto";
     this.chromeProfile = options.chromeProfile ?? "Default";
+    this.firefoxProfile = options.firefoxProfile;
+  }
+
+  private get headers(): Record<string, string> {
+    return BROWSER_HEADERS[this.activeBrowser];
+  }
+
+  private get browserName(): string {
+    return this.activeBrowser === "chrome" ? "Chrome" : "Firefox";
   }
 
   async ensureSession(): Promise<FacebookSession> {
@@ -60,18 +95,23 @@ export class FacebookClient {
   }
 
   async initSession(): Promise<FacebookSession> {
-    const cookies = extractChromeCookies("facebook.com", this.chromeProfile);
+    const { browser, cookies } = extractBrowserCookies(
+      this.browser,
+      "facebook.com",
+      { chrome: this.chromeProfile, firefox: this.firefoxProfile }
+    );
+    this.activeBrowser = browser;
 
     if (cookies.length === 0) {
       throw new Error(
-        "No Facebook cookies found in Chrome. Make sure you're logged into Facebook in Chrome."
+        `No Facebook cookies found in ${this.browserName}. Make sure you're logged into Facebook in ${this.browserName}.`
       );
     }
 
     const userId = getCookieValue(cookies, "c_user");
     if (!userId) {
       throw new Error(
-        "No c_user cookie found. Make sure you're logged into Facebook in Chrome."
+        `No c_user cookie found. Make sure you're logged into Facebook in ${this.browserName}.`
       );
     }
 
@@ -95,12 +135,13 @@ export class FacebookClient {
     lsd: string;
     jazoest: string;
     clientRevision: string;
+    searchDocId?: string;
   }> {
     await this.rateLimiter.wait();
 
     const res = await fetch(MARKETPLACE_URL, {
       headers: {
-        ...BROWSER_HEADERS,
+        ...this.headers,
         Cookie: cookieHeader,
         Accept:
           "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -124,7 +165,7 @@ export class FacebookClient {
 
     if (!dtsgMatch) {
       throw new Error(
-        "Failed to extract fb_dtsg token. Session may be expired — try logging into Facebook in Chrome again."
+        `Failed to extract fb_dtsg token. Session may be expired — try logging into Facebook in ${this.browserName} again.`
       );
     }
     const fbDtsg = dtsgMatch[1];
@@ -143,7 +184,16 @@ export class FacebookClient {
       html.match(/__spin_r:\s*(\d+)/);
     const clientRevision = revMatch ? revMatch[1] : "1";
 
-    return { fbDtsg, lsd, jazoest, clientRevision };
+    // Find the preloaded search query: "queryID":"<id>",...,"queryName":"<name>"
+    let searchDocId: string | undefined;
+    const nameIdx = html.indexOf(`"queryName":"${MARKETPLACE_SEARCH_QUERY_NAME}"`);
+    if (nameIdx > 0) {
+      const before = html.slice(Math.max(0, nameIdx - 5000), nameIdx);
+      const ids = [...before.matchAll(/"queryID":"(\d+)"/g)];
+      searchDocId = ids.at(-1)?.[1];
+    }
+
+    return { fbDtsg, lsd, jazoest, clientRevision, searchDocId };
   }
 
   private async graphqlRequest(
@@ -169,7 +219,7 @@ export class FacebookClient {
     const res = await fetch(GRAPHQL_URL, {
       method: "POST",
       headers: {
-        ...BROWSER_HEADERS,
+        ...this.headers,
         Cookie: session.cookieHeader,
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "*/*",
@@ -201,17 +251,70 @@ export class FacebookClient {
       text = text.slice(jsonStart);
     }
 
-    try {
-      return JSON.parse(text);
-    } catch {
+    // Responses can stream extra newline-delimited chunks after the main
+    // payload (@defer results with a "path", e.g. ad video data). The first
+    // chunk without a path holds the query result.
+    const chunks: Array<Record<string, unknown>> = [];
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        chunks.push(JSON.parse(line));
+      } catch {
+        // ignore malformed trailing chunks
+      }
+    }
+    const main = chunks.find((c) => !("path" in c)) ?? chunks[0];
+    if (!main) {
       throw new Error(`Failed to parse GraphQL response: ${text.slice(0, 200)}`);
     }
+    return main;
   }
 
   async searchListings(params: SearchParams): Promise<SearchResult> {
-    const variables = buildSearchVariables(params);
-    const data = await this.graphqlRequest(MARKETPLACE_SEARCH_DOC_ID, variables);
-    return parseSearchResponse(data);
+    const session = await this.ensureSession();
+
+    const fetchPage = async (cursor?: string | null) => {
+      const data = cursor
+        ? await this.graphqlRequest(
+            MARKETPLACE_SEARCH_PAGINATION_DOC_ID,
+            buildSearchPaginationVariables({ ...params, cursor })
+          )
+        : await this.graphqlRequest(
+            session.searchDocId ?? MARKETPLACE_SEARCH_DOC_ID,
+            buildSearchVariables(params)
+          );
+      return parseSearchResponse(data);
+    };
+
+    // Facebook ignores `count` (pages are ~24 items) and some pages come back
+    // nearly empty (only ads), so keep paging until we have enough. Capped,
+    // since each request counts against the rate limit.
+    const seen = new Set<string>();
+    const listings: SearchResult["listings"] = [];
+    let page = await fetchPage(params.cursor);
+    for (let requests = 1; ; requests++) {
+      for (const l of page.listings) {
+        if (!seen.has(l.id)) {
+          seen.add(l.id);
+          listings.push(l);
+        }
+      }
+      if (
+        listings.length >= params.limit ||
+        !page.hasNextPage ||
+        !page.endCursor ||
+        requests >= MAX_SEARCH_REQUESTS
+      ) {
+        break;
+      }
+      page = await fetchPage(page.endCursor);
+    }
+
+    return {
+      listings: listings.slice(0, params.limit),
+      hasNextPage: page.hasNextPage || listings.length > params.limit,
+      endCursor: page.endCursor,
+    };
   }
 
   async getListingDetail(listingId: string): Promise<MarketplaceListingDetail> {
@@ -231,7 +334,7 @@ export class FacebookClient {
     const url = `https://www.facebook.com/marketplace/item/${listingId}/`;
     const res = await fetch(url, {
       headers: {
-        ...BROWSER_HEADERS,
+        ...this.headers,
         Cookie: session.cookieHeader,
         Accept:
           "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",

@@ -3,6 +3,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { FacebookClient } from "./facebook/client.js";
+import type { BrowserSetting } from "./facebook/auth.js";
 import { searchListingsSchema, createSearchHandler } from "./tools/search.js";
 import { getListingSchema, createListingHandler } from "./tools/listing.js";
 import {
@@ -20,9 +21,19 @@ import {
   createListMonitorsHandler,
 } from "./tools/monitor.js";
 
+const browserEnv = (process.env.BROWSER ?? "auto").toLowerCase();
+if (!["auto", "chrome", "firefox"].includes(browserEnv)) {
+  console.error(
+    `Invalid BROWSER "${process.env.BROWSER}". Use "auto", "chrome", or "firefox".`
+  );
+  process.exit(1);
+}
+
 const client = new FacebookClient({
   maxRequestsPerMinute: 3,
+  browser: browserEnv as BrowserSetting,
   chromeProfile: process.env.CHROME_PROFILE ?? "Default",
+  firefoxProfile: process.env.FIREFOX_PROFILE || undefined,
 });
 
 const server = new McpServer({

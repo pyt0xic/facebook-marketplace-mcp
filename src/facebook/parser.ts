@@ -78,7 +78,12 @@ export function parseListingDetailFromPage(
     seller: { name: "", profileUrl: "" },
   };
 
-  // Try to extract from meta tags first (most reliable)
+  // Preferred: the listing data Facebook embeds for its product page queries
+  if (fillFromEmbeddedData(html, detail)) {
+    return detail;
+  }
+
+  // Fallback: meta tags and loose pattern matching
   const titleMatch = html.match(
     /<meta\s+property="og:title"\s+content="([^"]*)"/
   );
@@ -136,6 +141,91 @@ export function parseListingDetailFromPage(
   if (locationMatch) detail.location = locationMatch[1];
 
   return detail;
+}
+
+/**
+ * The listing page preloads several queries (details, media viewer, ...) as
+ * JSON in <script type="application/json"> tags. Each one carries part of the
+ * listing under viewer.marketplace_product_details_page.target; merge those.
+ * Other listings on the page (similar items) live elsewhere and are ignored.
+ */
+function fillFromEmbeddedData(
+  html: string,
+  detail: MarketplaceListingDetail
+): boolean {
+  const target: Record<string, any> = {};
+
+  const collect = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const v of node) collect(v);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    const obj = node as Record<string, any>;
+    const page = obj.marketplace_product_details_page;
+    if (page?.target && typeof page.target === "object") {
+      for (const [k, v] of Object.entries(page.target)) {
+        if (target[k] === undefined || target[k] === null) target[k] = v;
+      }
+    }
+    for (const v of Object.values(obj)) collect(v);
+  };
+
+  const scriptRegex =
+    /<script type="application\/json"[^>]*>([\s\S]*?)<\/script>/g;
+  for (const m of html.matchAll(scriptRegex)) {
+    if (!m[1].includes("marketplace_product_details_page")) continue;
+    try {
+      collect(JSON.parse(m[1]));
+    } catch {
+      // skip blocks that are not valid JSON
+    }
+  }
+
+  const title = target.marketplace_listing_title ?? target.base_marketplace_listing_title;
+  if (!title) return false;
+
+  detail.title = title;
+  detail.description = target.redacted_description?.text ?? "";
+
+  const price = target.listing_price;
+  detail.price =
+    price?.formatted_amount_zeros_stripped ??
+    price?.formatted_amount ??
+    price?.amount ??
+    "";
+
+  detail.location =
+    target.location_text?.text ??
+    target.location?.reverse_geocode?.city_page?.display_name ??
+    "";
+
+  const photos: any[] = target.listing_photos ?? [];
+  detail.images = photos
+    .map((p) => p?.image?.uri)
+    .filter((u): u is string => typeof u === "string");
+  detail.imageUrl =
+    detail.images[0] ?? target.primary_listing_photo?.image?.uri ?? "";
+
+  const seller = target.marketplace_listing_seller;
+  if (seller?.name) {
+    detail.sellerName = seller.name;
+    detail.seller.name = seller.name;
+  }
+  if (seller?.id) {
+    detail.seller.profileUrl = `https://www.facebook.com/marketplace/profile/${seller.id}/`;
+  }
+
+  if (typeof target.creation_time === "number") {
+    detail.postedDate = new Date(target.creation_time * 1000).toISOString();
+  }
+  detail.isPending = !!target.is_pending;
+
+  const attributes: any[] = target.attribute_data ?? [];
+  const condition = attributes.find((a) => a?.attribute_name === "Condition");
+  detail.condition = condition?.label ?? "";
+
+  return true;
 }
 
 function decodeHtmlEntities(str: string): string {

@@ -16,6 +16,8 @@ export interface FacebookSession {
   jazoest: string;
   clientRevision: string;
   userId: string;
+  /** Live doc_id for the search query, read from the search page. */
+  searchDocId?: string;
 }
 
 export interface MarketplaceListing {
