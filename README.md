@@ -69,6 +69,23 @@ Get full details for a specific listing.
 |-----------|------|----------|-------------|
 | `listing_id` | string | yes | Marketplace listing ID |
 
+### `message_seller`
+Send a message to a listing's seller from your account, as the listing page's "Send seller a message" box does. Returns a link to the Messenger conversation. **This sends a real message.**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `listing_id` | string | yes | Marketplace listing ID |
+| `message` | string | yes | Message text |
+
+### `make_offer`
+Offer the seller a price. Facebook treats offers on local-pickup listings as ordinary messages, so this sends one like "Hi! Would you take $150 for this?". Checkout offers on shipped listings are not supported. **This sends a real message.**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `listing_id` | string | yes | Marketplace listing ID |
+| `amount` | number | yes | Offer amount |
+| `note` | string | no | Text added after the offer |
+
 ### `monitor_search`
 Save a search as a monitor to track new listings over time.
 
@@ -132,4 +149,4 @@ The server self-rate-limits to 3 requests/minute with random jitter to avoid det
 - **Facebook ToS** — automating Facebook violates their Terms of Service
 - **Fragile** — `doc_id` values change on Facebook deploys
 - **Rate limited** — aggressive use may trigger CAPTCHAs or account flags
-- **No write operations** — search/read only, no messaging or listing creation
+- **Limited write operations** — can message sellers and make offers, but cannot read replies, create listings, or make checkout offers on shipped items

@@ -11,6 +11,12 @@ import {
   createLocationHandler,
 } from "./tools/location.js";
 import {
+  messageSellerSchema,
+  makeOfferSchema,
+  createMessageSellerHandler,
+  createMakeOfferHandler,
+} from "./tools/message.js";
+import {
   monitorSearchSchema,
   checkMonitorsSchema,
   deleteMonitorSchema,
@@ -63,6 +69,23 @@ server.tool(
   "Look up a city/town name to get coordinates for use with search_listings",
   searchLocationSchema,
   createLocationHandler(client)
+);
+
+// Message a seller. These send real messages from the user's account, so the
+// descriptions tell the model to get the user's go-ahead first.
+server.tool(
+  "message_seller",
+  "Send a message to the seller of a Facebook Marketplace listing from the user's account. This sends a real message: only call it after the user has approved the exact text.",
+  messageSellerSchema,
+  createMessageSellerHandler(client)
+);
+
+// Make an offer (sent as a message, as Facebook does for local pickup)
+server.tool(
+  "make_offer",
+  "Send the seller of a Facebook Marketplace listing a price offer, as a message from the user's account (e.g. 'Hi! Would you take $150 for this?'). This sends a real message: only call it after the user has approved the amount.",
+  makeOfferSchema,
+  createMakeOfferHandler(client)
 );
 
 // Save a search monitor

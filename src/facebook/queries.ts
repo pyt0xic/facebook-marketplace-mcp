@@ -13,6 +13,11 @@ export const MARKETPLACE_SEARCH_PAGINATION_DOC_ID = "41753320430933483";
 
 export const LOCATION_SEARCH_DOC_ID = "5585904654783609";
 
+// CometMarketplaceMessageSellerMutation: what the listing page's "Send seller
+// a message" box sends. Only referenced from Facebook's JS bundles, so it is
+// not read live. Returns { marketplace_message_seller: { success, thread_id } }.
+export const MESSAGE_SELLER_DOC_ID = "28670483512539145";
+
 // Listing detail uses a different approach — we extract the doc_id dynamically
 // or fall back to fetching the listing page and parsing embedded data.
 export let LISTING_DETAIL_DOC_ID = "";
@@ -105,6 +110,35 @@ export function buildLocationSearchVariables(query: string) {
       caller: "MARKETPLACE",
       page_category: ["CITY", "SUBCITY", "NEIGHBORHOOD"],
       query,
+    },
+  };
+}
+
+export function buildMessageSellerVariables(params: {
+  listingId: string;
+  message: string;
+  actorId: string;
+  clientMutationId: string;
+}) {
+  // Mirrors the input Facebook's useMarketplaceMessageSeller hook sends from
+  // a listing page. Optional fields are left null, as the web client does
+  // when they are unknown. actor_id and client_mutation_id are added to every
+  // mutation by Facebook's network layer; without them the request is
+  // rejected with noncoercible_variable_value.
+  return {
+    input: {
+      actor_id: params.actorId,
+      client_mutation_id: params.clientMutationId,
+      attribution_id_v2: null,
+      eligible_to_create_collab_thread: false,
+      is_customized_message: true,
+      listing_id: params.listingId,
+      message: params.message,
+      referral_code: null,
+      referral_surface: null,
+      surface: "product_details",
+      tracking: null,
+      ui_component: null,
     },
   };
 }

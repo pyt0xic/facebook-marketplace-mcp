@@ -9,7 +9,7 @@ Direct GraphQL API replay (no browser at runtime). Speaks Facebook's internal `/
 - `src/facebook/auth.ts` — Chrome cookie extraction (SQLite + Keychain decrypt)
 - `src/facebook/queries.ts` — Known `doc_id` values for Marketplace GraphQL operations
 - `src/facebook/parser.ts` — Response normalization for search results and listing details
-- `src/tools/` — MCP tool handlers (search, listing, monitor)
+- `src/tools/` — MCP tool handlers (search, listing, location, message, monitor)
 - `src/storage/monitors.ts` — JSON file persistence for saved search monitors (~/.fb-marketplace/)
 - `scripts/capture-queries.ts` — Playwright-based script to discover new GraphQL doc_ids
 

@@ -60,6 +60,11 @@ export interface SearchResult {
   endCursor: string | null;
 }
 
+export interface MessageSellerResult {
+  threadId: string;
+  threadUrl: string;
+}
+
 export interface SavedMonitor {
   id: string;
   name: string;

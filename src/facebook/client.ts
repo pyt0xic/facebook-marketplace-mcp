@@ -3,6 +3,7 @@ import type {
   SearchParams,
   SearchResult,
   MarketplaceListingDetail,
+  MessageSellerResult,
 } from "./types.js";
 import {
   extractBrowserCookies,
@@ -17,7 +18,9 @@ import {
   MARKETPLACE_SEARCH_PAGINATION_DOC_ID,
   LOCATION_SEARCH_DOC_ID,
   LISTING_DETAIL_DOC_ID,
+  MESSAGE_SELLER_DOC_ID,
   buildSearchVariables,
+  buildMessageSellerVariables,
   buildSearchPaginationVariables,
   buildLocationSearchVariables,
 } from "./queries.js";
@@ -62,6 +65,7 @@ export class FacebookClient {
   private session: FacebookSession | null = null;
   private rateLimiter: RateLimiter;
   private reqCounter = 0;
+  private mutationCounter = 0;
   private browser: BrowserSetting;
   private chromeProfile: string;
   private firefoxProfile: string | undefined;
@@ -198,7 +202,8 @@ export class FacebookClient {
 
   private async graphqlRequest(
     docId: string,
-    variables: Record<string, unknown>
+    variables: Record<string, unknown>,
+    referer = "https://www.facebook.com/marketplace/"
   ): Promise<unknown> {
     const session = await this.ensureSession();
     await this.rateLimiter.wait();
@@ -227,7 +232,7 @@ export class FacebookClient {
         "sec-fetch-mode": "cors",
         "sec-fetch-site": "same-origin",
         Origin: "https://www.facebook.com",
-        Referer: "https://www.facebook.com/marketplace/",
+        Referer: referer,
         "X-FB-LSD": session.lsd,
       },
       body: body.toString(),
@@ -366,6 +371,49 @@ export class FacebookClient {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Send a message to a listing's seller, as the listing page's message box
+   * does. Never retried: a retry after an ambiguous failure could send the
+   * message twice.
+   */
+  async messageSeller(
+    listingId: string,
+    message: string
+  ): Promise<MessageSellerResult> {
+    const session = await this.ensureSession();
+    const data = (await this.graphqlRequest(
+      MESSAGE_SELLER_DOC_ID,
+      buildMessageSellerVariables({
+        listingId,
+        message,
+        actorId: session.userId,
+        clientMutationId: String(++this.mutationCounter),
+      }),
+      `https://www.facebook.com/marketplace/item/${listingId}/`
+    )) as any;
+
+    const errors: any[] = data?.errors ?? [];
+    if (errors.length > 0) {
+      const e = errors[0];
+      const text =
+        e?.description ?? e?.summary ?? e?.message ?? JSON.stringify(e);
+      throw new Error(`Facebook rejected the message: ${text}`);
+    }
+
+    const payload = data?.data?.marketplace_message_seller;
+    const threadId = payload?.thread_id;
+    if (payload?.success !== true || !threadId) {
+      throw new Error(
+        "Facebook did not send the message. The listing may not exist, may be sold or removed, or may not accept messages."
+      );
+    }
+
+    return {
+      threadId: String(threadId),
+      threadUrl: `https://www.facebook.com/messages/t/${threadId}/`,
+    };
   }
 
   clearSession() {
